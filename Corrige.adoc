@@ -1,0 +1,353 @@
+= Corrigé : Étude de Cas Easy2Drive (BTS SIO SLAM 2022)
+:toc: left
+:toc-title: Sommaire
+:icons: font
+:source-highlighter: highlightjs
+:sectnums:
+:imagesdir: images
+
+== Dossier A – Sécurisation de l'application de formation en ligne
+
+=== Mission A1 – Évaluation des risques
+
+*Question A.1.1*
+
+* **a) Disponibilité (Récit 1 vs 2) :**
+** _Récit 1 (Info famille)_ : Disponibilité « modérée » (*). Si la page d'information est indisponible, c'est gênant pour l'image de marque mais cela n'empêche pas le fonctionnement critique de l'entreprise.
+** _Récit 2 (Modif mot de passe)_ : Disponibilité « importante » (**). Si un élève ne peut pas gérer son compte ou changer un mot de passe compromis, cela bloque son accès à la formation (service payé) et crée un risque de sécurité immédiat.
+
+* **b) Intégrité et Confidentialité (Récit 2) :**
+** _Critère_ : Important (**). Le mot de passe est la clé d'accès aux données personnelles (nom, adresse, progression).
+** _Confidentialité_ : Le mot de passe ne doit pas être divulgué (haché).
+** _Intégrité_ : La modification doit être fiable ; on ne veut pas qu'un mot de passe soit corrompu ou modifié par un tiers non autorisé.
+
+* **c) Preuve (Récit 1 vs 3) :**
+** _Récit 1 (Consultation)_ : Pas de besoin de preuve (-). La simple consultation d'une page publique n'engage pas la responsabilité juridique de l'utilisateur.
+** _Récit 3 (Avis)_ : Preuve importante (**). L'avis est publié publiquement. En cas de diffamation ou de faux avis, l'entreprise doit pouvoir prouver qui a posté le message et à quel moment (traçabilité, adresse IP, identité).
+
+=== Mission A2 – RGPD
+
+*Question A.2.1*
+
+La gestion actuelle des cookies ne respecte pas la réglementation car :
+
+. Le consentement est **implicite** ou forcé (bouton "Accepter" pré-coché ou unique option évidente).
+. Il n'y a pas de possibilité claire de **refuser** ou de **gérer** les cookies directement sur le bandeau (bouton "Tout refuser" ou "Paramétrer" absent).
+. L'information sur les finalités doit être explicite avant tout dépôt de cookie non essentiel.
+
+*Question A.2.2*
+
+Parmi les données collectées automatiquement (Document A3), les données à caractère personnel sont :
+
+* **L'adresse IP** : Elle permet d'identifier indirectement une personne physique (via le FAI).
+* Les informations de configuration (OS, résolution, navigateur) si elles sont combinées pour créer une empreinte numérique unique (fingerprinting) permettant de tracer l'utilisateur.
+
+=== Mission A3 – Sécurité du mot de passe
+
+*Question A.3.1*
+
+* **a) Problème actuel :** Le mot de passe est envoyé en clair par courriel.
+** Risque d'interception du mail.
+** Le mail reste stocké dans la boite d'envoi de l'auto-école et la boite de réception de l'élève (souvent peu sécurisée).
+** Cela habitue l'utilisateur à voir son mot de passe en clair.
+
+* **b) Meilleure solution :**
+** Envoyer un lien d'activation temporaire par mail.
+** Ce lien redirige l'utilisateur vers une page où il définit lui-même son mot de passe lors de la première connexion.
+** Alternative : Envoyer un mot de passe temporaire par un autre canal (SMS) et forcer le changement à la première connexion.
+
+*Question A.3.2*
+
+* **a) Politique actuelle (Code `verifPassword`) :**
+** Longueur : Si >= 8 caractères (+1 point).
+** Complexité : Minuscules (+1), Majuscules (+2), Chiffres (+3).
+** Validation : Il faut exactement 6 points.
+** _Faiblesse_ : Un mot de passe de 8 caractères avec 2 majuscules et 1 chiffre pourrait passer, ou juste des chiffres et des majuscules. Pas de caractères spéciaux requis.
+
+* **b) Modification de la fonction `verifPassword` (PHP) :**
+
+[source,php]
+----
+function verifPassword($mdp) {
+    // Recommandations CNIL : 12 caractères min + 4 types de caractères
+    $longueur = strlen($mdp);
+
+    if ($longueur < 12) {
+        return false; // Rejet immédiat si trop court
+    }
+
+    $points_comp = 0;
+
+    // Pondération selon le sujet (Document CNIL 1)
+    if(preg_match("/[a-z]/", $mdp)) { $points_comp += 1; }
+    if(preg_match("/[A-Z]/", $mdp)) { $points_comp += 2; }
+    if(preg_match("/[0-9]/", $mdp)) { $points_comp += 3; }
+    if(preg_match("/\W/", $mdp)) { $points_comp += 4; } // \W = caractère spécial
+
+    // Le sujet demande une validation si points >= 10
+    // Avec 1+2+3+4 = 10, il faut donc les 4 types de caractères.
+    return ($points_comp >= 10);
+}
+----
+
+* **c) Tests unitaires `testVerifPassword` :**
+
+[source,php]
+----
+public function testVerifPassword() {
+    // Trop court ( < 12 )
+    $this->assertSame(false, verifPassword("Qam3"));
+
+    // Assez long (12) mais manque de complexité (pas de spécial, pas de chiffre)
+    $this->assertSame(false, verifPassword("qamQdVDbdAbc"));
+
+    // Manque majuscule (1+3+4 = 8 points)
+    $this->assertSame(false, verifPassword("qamqdvdbabc3!"));
+
+    // Manque minuscule (2+3+4 = 9 points)
+    $this->assertSame(false, verifPassword("QAMQDVDBABC3!"));
+
+    // Valide : 12 car + Min(1)+Maj(2)+Chiffre(3)+Special(4) = 10 points
+    $this->assertSame(true, verifPassword("QamQdVD3!abc"));
+}
+----
+
+*Question A.3.3*
+
+* **a) Requête SQL d'ajout de champ :**
+
+[source,sql]
+----
+ALTER TABLE Utilisateur
+ADD dateMajMDP DATE NOT NULL DEFAULT (CURRENT_DATE);
+----
+
+* **b) Fonction stockée `renouvelleMDP` :**
+
+[source,sql]
+----
+DELIMITER //
+CREATE FUNCTION renouvelleMDP(p_idUtilisateur INT) RETURNS BOOLEAN
+READS SQL DATA
+BEGIN
+    DECLARE v_dateMaj DATE;
+
+    -- Récupération de la date de dernière mise à jour
+    SELECT dateMajMDP INTO v_dateMaj
+    FROM Utilisateur
+    WHERE id = p_idUtilisateur;
+
+    -- Si la date + 90 jours est passée par rapport à aujourd'hui
+    -- Alors il faut renouveler (Vrai), sinon Faux.
+    IF (DATE_ADD(v_dateMaj, INTERVAL 90 DAY) < CURRENT_DATE()) THEN
+        RETURN TRUE;
+    ELSE
+        RETURN FALSE;
+    END IF;
+END //
+DELIMITER ;
+----
+
+== Dossier B – Prise en compte des conclusions de l’audit
+
+=== Mission B1 - Garantie Réussite
+
+*Question B.1.1*
+
+**Conséquence :** Perte financière pour Easy2Drive. L'entreprise rembourse les frais d'examen ou offre une nouvelle présentation alors que l'élève n'y avait pas droit.
+
+*Question B.1.2*
+
+* **a) Analyse du déclencheur existant :**
+. **Condition manquante** : Le déclencheur ne vérifie pas si la garantie a *déjà* été attribuée. La règle "n'est accordée qu'une seule fois" n'est pas respectée.
+. **Attribution effective** : Le code actuel lève des erreurs (`SIGNAL SQLSTATE`) si les conditions ne sont pas réunies, mais ne contient pas l'instruction pour *attribuer* la garantie (`SET NEW.garantieReussite = TRUE`) si tout va bien.
+
+* **b) Correction du déclencheur (SQL) :**
+
+[source,sql]
+----
+-- Ajout de la vérification "accordée une seule fois"
+IF OLD.garantieReussite = TRUE THEN
+     SIGNAL SQLSTATE '10006'
+     SET MESSAGE_TEXT = 'Garantie réussite : déjà attribuée précédemment';
+END IF;
+
+-- ... (Le reste des vérifications existantes) ...
+
+-- Instruction manquante pour attribuer la garantie
+SET NEW.garantieReussite = TRUE;
+----
+
+=== Mission B2 – Traçage des événements (Logs RGPD)
+
+*Question B.2.1 : Modélisation*
+
+Il faut ajouter une entité pour stocker les traces.
+
+[source,plantuml]
+----
+@startuml
+class "Auto-Ecole" {
+  + id
+}
+class Utilisateur {
+  + id
+  + nom
+  + prénom
+}
+class Rôle {
+  + id
+  + nom
+}
+class "Log_RGPD" {
+  + id : int
+  + dateHeure : DateTime
+  + action : string
+  + tableConcernee : string
+  + idEnregistrement : int
+}
+
+"Auto-Ecole" "0..1" -- "1..*" Utilisateur
+Utilisateur "1..*" -- "1" Rôle
+Utilisateur "1" -- "0..*" "Log_RGPD" : génère >
+@enduml
+----
+
+*Question B.2.2 : Création Utilisateur MySQL*
+
+[source,sql]
+----
+CREATE USER 'APPLI_RGPD_LOGS'@'easy2drive.fr' IDENTIFIED BY 'Sup@r20MotDeP@sse!30';
+----
+_(Note : 'localhost' n'est PAS correct)_
+
+*Question B.2.3 : Attribution des droits*
+
+[source,sql]
+----
+GRANT INSERT ON BD_RGPD_LOGS.* TO 'APPLI_RGPD_LOGS'@'localhost';
+----
+_(Seul le droit INSERT est donné pour garantir que l'application ne peut ni lire, ni modifier, ni supprimer les logs existants, assurant l'intégrité de la preuve)._
+
+*Question B.2.4 : Conservation*
+
+* **a) Durée :** 6 mois (recommandation CNIL pour les logs techniques courants, sauf obligation légale spécifique).
+* **b) Document :** Le Registre des activités de traitement.
+* **c) Solution technique :**
+** Utiliser le planificateur d'événements MySQL (`EVENT SCHEDULER`).
+** Créer un événement récurrent qui exécute un `DELETE FROM Log_RGPD WHERE dateHeure < DATE_SUB(NOW(), INTERVAL 6 MONTH)`.
+
+== Dossier C – Contre-mesures Avis
+
+=== Mission C1 – Saisie d'un avis
+
+*Question C1.1 : Code `Eleve::getNbMaxAvisAtteint`*
+
+Correction officielle
+[source,php]
+----
+public function getNbMaxAvisAtteint(): bool
+{
+// On vérifie simplement si le tableau contient 3 éléments (ou plus)
+return count($this->lesAvis) >= 3;
+}
+----
+
+Correction optimisée
+
+
+[source,php]
+----
+public function getNbMaxAvisAtteint(): bool
+{
+    // Selon le scénario : "Si cet avis n'est toujours pas conforme au bout de la 3ème réécriture... plus la possibilité d'accéder".
+    // On suppose que l'objet Eleve possède un compteur de refus ou qu'on compte les avis refusés dans la liste.
+
+    // Implémentation basée sur le diagramme et les attributs disponibles
+    // Le sujet mentionne "getNbAvisRefuse()" dans le contrôleur modérateur, on suppose l'attribut disponible.
+
+    if ($this->nbAvisRefuse >= 3) {
+        return true;
+    }
+
+    // Vérification s'il y a déjà un avis en attente de modération (non publié, non modéré)
+    foreach ($this->lesAvis as $avis) {
+        if ($avis->getModere() == false) {
+             return true; // Accès bloqué tant que pas modéré
+        }
+    }
+
+    return false;
+}
+----
+
+*Question C1.2 : Code `AvisEleveController::monAvis`*
+
+[source,php]
+----
+// Récupération de l'utilisateur connecté
+$user = $security->getUser();
+
+// Condition du corrigé officiel :
+// On vérifie d'abord si l'élève a des avis (count != 0) pour éviter une erreur sur getDernierAvis()
+// Ensuite, on bloque si :
+//  - Le quota max est atteint (getNbMaxAvisAtteint)
+//  - OU (||) le dernier avis n'est pas encore modéré (!getModere)
+
+if (count($user->getLesAvis()) != 0 &&
+   ($user->getNbMaxAvisAtteint() || !$user->getDernierAvis()->getModere())) {
+
+    // Redirection vers l'accueil
+    return $this->redirectToRoute('home');
+
+} else {
+    // Affichage du formulaire ...
+}
+----
+
+*Question C1.3 : Injection SQL*
+
+* **a) Résultat :** L'injection ferme la parenthèse du `VALUES`, ajoute une virgule et insère plusieurs autres enregistrements (tuples) à la suite. Cela crée de faux avis positifs dans la base de données.
+* **b) Explication :** Le code concatène directement la variable `$_POST['txtContenu']` dans la chaîne de caractères SQL sans l'échapper. L'attaquant peut donc manipuler la structure de la requête.
+* **c) Solution :** Utiliser les **requêtes préparées** (Prepared Statements) de PDO.
+** `prepare("INSERT INTO ... VALUES (:contenu, ...)")`
+** `bindParam(':contenu', $contenu)`
+** `execute()`
+
+=== Mission C2 – Modération des avis
+
+*Question C2.1 : Code `PdoEasy2Drive::getDoublonMail`*
+
+[source,php]
+----
+public function getDoublonMail($unEmail): bool
+{
+    $req = "SELECT COUNT(*) FROM Utilisateur WHERE email = :email AND dtype = 'Eleve'";
+    $res = PdoEasy2Drive::$monPdo->prepare($req);
+    $res->bindParam(':email', $unEmail);
+    $res->execute();
+
+    $nb = $res->fetchColumn();
+
+    // Si plus d'un élève a cet email, c'est un doublon
+    return ($nb > 1);
+}
+----
+
+*Question C2.2 : Code `AvisModerateurController::listeAvis`*
+
+[source,php]
+----
+// Dans la boucle foreach($lesEleves as $unEleve) ...
+
+// Appel de la méthode créée précédemment
+$doublonMail = $PdoEasy2Drive->getDoublonMail($unEleve->getEmail());
+
+$tabDernierAvisParEleve[] = [
+    'leEleve' => $unEleve->getIdentite(),
+    'avis' => $unEleve->getDernierAvis(),
+    'nbRefus' => $unEleve->getNbAvisRefuse(),
+    'pasDeNeph' => $pasDeNeph,
+    'doublonMail' => $doublonMail // Ajout de la clé dans le tableau associatif
+];
+----
