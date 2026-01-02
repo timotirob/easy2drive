@@ -308,8 +308,12 @@ if (count($user->getLesAvis()) != 0 &&
 *Question C1.3 : Injection SQL*
 
 * **a) Résultat :** L'injection ferme la parenthèse du `VALUES`, ajoute une virgule et insère plusieurs autres enregistrements (tuples) à la suite. Cela crée de faux avis positifs dans la base de données.
+
+La requête insère 5 enregistrements d’avis publiés et modérés pour l’élève 5 et 1
+enregistrement non publié et non modéré pour l’élève 12.
+
 * **b) Explication :** Le code concatène directement la variable `$_POST['txtContenu']` dans la chaîne de caractères SQL sans l'échapper. L'attaquant peut donc manipuler la structure de la requête.
-* **c) Solution :** Utiliser les **requêtes préparées** (Prepared Statements) de PDO.
+* **c) Solution :** Utiliser les **requêtes préparées paramétrées** (Prepared Statements) de PDO.
 ** `prepare("INSERT INTO ... VALUES (:contenu, ...)")`
 ** `bindParam(':contenu', $contenu)`
 ** `execute()`
@@ -332,6 +336,12 @@ public function getDoublonMail($unEmail): bool
     // Si plus d'un élève a cet email, c'est un doublon
     return ($nb > 1);
 }
+----
+Remarque: on peut également écrire à la fin avant le return:
+[source,php]
+----
+if ($nb[0] > 1) $result=true; else $result=false;
+return $result;
 ----
 
 *Question C2.2 : Code `AvisModerateurController::listeAvis`*
