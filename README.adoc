@@ -1,0 +1,840 @@
+= TP : Étude de Cas Easy2Drive (BTS SIO SLAM - Session 2022)
+:toc: left
+:toc-title: Sommaire
+:icons: font
+:source-highlighter: highlightjs
+:sectnums:
+:imagesdir: images
+
+== Présentation du contexte
+
+Easy2Drive est une entreprise de 70 salariés spécialisée dans la conception, le développement et la commercialisation de supports pédagogiques imprimés et digitaux pour la formation aux différentes catégories de permis de conduire.
+
+Elle propose une plateforme `Easy2Drive.fr` composée de deux espaces :
+
+* Un espace "Pro" pour les auto-écoles.
+* Un espace "E-learning" pour les élèves.
+
+Ces deux espaces utilisent une même base de données `BD_EASY`. Techniquement, cette plateforme a été développée dans l’environnement PHP et s’appuie sur le SGBD MySQL.
+
+Vous accompagnez Mme Clémence Auroux, déléguée à la protection des données (DPO), pour traiter des non-conformités révélées par un audit de sécurité.
+
+== Préparation de l'environnement de travail
+
+Avant de commencer le sujet, vous devez mettre en place l'environnement technique.
+
+=== 1. Base de données
+Exécutez le script SQL suivant pour créer la structure initiale et les données de test (fichier `bd_easy_init.sql`).
+
+[source,sql]
+----
+-- Création de la base
+CREATE DATABASE IF NOT EXISTS BD_EASY;
+USE BD_EASY;
+
+-- Tables de base (simplifiées pour le TP selon le schéma du sujet)
+CREATE TABLE AutoEcole (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    raisonSociale VARCHAR(100),
+    rue VARCHAR(100),
+    codePostal VARCHAR(10),
+    ville VARCHAR(100)
+);
+
+CREATE TABLE Utilisateur (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    login VARCHAR(50),
+    passwordHash VARCHAR(255),
+    nom VARCHAR(50),
+    prenom VARCHAR(50),
+    email VARCHAR(100),
+    dtype VARCHAR(20), -- Pour simuler l'héritage
+    idAutoEcole INT,
+    FOREIGN KEY (idAutoEcole) REFERENCES AutoEcole(id)
+);
+
+CREATE TABLE Eleve (
+    idUtilisateur INT PRIMARY KEY,
+    dateNaissance DATE,
+    rue VARCHAR(100),
+    codePostal VARCHAR(10),
+    ville VARCHAR(100),
+    dateInscription DATE,
+    NEPH VARCHAR(20),
+    dateETG DATE,
+    echecETG BOOLEAN DEFAULT FALSE,
+    garantieReussite BOOLEAN DEFAULT FALSE,
+    FOREIGN KEY (idUtilisateur) REFERENCES Utilisateur(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Moderateur (
+    idUtilisateur INT PRIMARY KEY,
+    FOREIGN KEY (idUtilisateur) REFERENCES Utilisateur(id) ON DELETE CASCADE
+);
+
+CREATE TABLE Avis (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    contenu TEXT,
+    dateDepot DATETIME,
+    publie BOOLEAN DEFAULT FALSE,
+    modere BOOLEAN DEFAULT FALSE,
+    idEleve INT,
+    idModerateur INT,
+    FOREIGN KEY (idEleve) REFERENCES Eleve(idUtilisateur),
+    FOREIGN KEY (idModerateur) REFERENCES Moderateur(idUtilisateur)
+);
+
+CREATE TABLE SerieTest (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    theme VARCHAR(50)
+);
+
+CREATE TABLE ExamenBlanc (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(50)
+);
+
+CREATE TABLE Evaluer (
+    idEleve INT,
+    idSerieTest INT,
+    dateHeure DATETIME,
+    evaluerScore INT,
+    PRIMARY KEY(idEleve, idSerieTest, dateHeure),
+    FOREIGN KEY (idEleve) REFERENCES Eleve(idUtilisateur),
+    FOREIGN KEY (idSerieTest) REFERENCES SerieTest(id)
+);
+
+CREATE TABLE Passer (
+    idEleve INT,
+    idExamenBlanc INT,
+    dateHeure DATETIME,
+    examenScore INT,
+    PRIMARY KEY(idEleve, idExamenBlanc, dateHeure),
+    FOREIGN KEY (idEleve) REFERENCES Eleve(idUtilisateur),
+    FOREIGN KEY (idExamenBlanc) REFERENCES ExamenBlanc(id)
+);
+
+-- Données de test
+INSERT INTO AutoEcole (raisonSociale, ville) VALUES ('AutoSuper', 'Paris');
+
+-- Insertion d'un élève (Mathieu Lefranc - ID 1)
+INSERT INTO Utilisateur (login, passwordHash, nom, prenom, email, dtype, idAutoEcole)
+VALUES ('mathieu.lefranc', 'hash123', 'Lefranc', 'Mathieu', 'mathieu@test.fr', 'Eleve', 1);
+INSERT INTO Eleve (idUtilisateur, dateNaissance, NEPH, dateETG, echecETG)
+VALUES (LAST_INSERT_ID(), '2000-01-01', '123456789012', '2022-01-01', TRUE);
+
+-- Insertion d'un modérateur (ID 2)
+INSERT INTO Utilisateur (login, passwordHash, nom, prenom, email, dtype, idAutoEcole)
+VALUES ('modo1', 'hashmodo', 'Dupont', 'Jean', 'modo@easy2drive.fr', 'Moderateur', 1);
+INSERT INTO Moderateur (idUtilisateur) VALUES (LAST_INSERT_ID());
+----
+
+=== 2. Structure PHP
+Pour les dossiers A et C, vous utiliserez les fichiers fournis dans le répertoire `src/`. Assurez-vous d'avoir votre serveur Laragon avec le bon Document Root.
+
+== Dossier A – Sécurisation de l'application de formation en ligne
+
+=== Mission A1 – Évaluation des risques à partir des récits utilisateurs
+
+Le tableau « Besoins de sécurité pour les récits utilisateurs (user stories) », établi par la société d’audit, propose pour chaque récit, une évaluation du besoin de disponibilité, d’intégrité et de confidentialité des données manipulées et la nécessité d’éléments de traçabilité faisant office de preuve.
+
+Clémence Auroux vous demande d’analyser les niveaux d’importance indiqués par les auditeurs.
+
+.Besoins de sécurité pour les récits utilisateurs (user stories) (extraits)
+image::Recits Utilisateurs.png[Tableau des User Stories, 800, align="center"]
+
+
+*Question A.1.1*
+
+a) Justifier la différence de niveau du critère de disponibilité entre les récits utilisateurs 1 et 2.
+
+b) Justifier les niveaux des critères d’intégrité et de confidentialité du récit utilisateur 2.
+
+c) Justifier la différence de niveau en termes de preuve entre les récits utilisateurs 1 et 3.
+
+=== Mission A2 – Prise en compte du RGPD
+
+Clémence Auroux vous demande de l'assister dans la vérification des obligations légales en cas de contentieux avec une famille ou un élève.
+
+*Question A.2.1*
+Expliquer en quoi la gestion des témoins de connexion (cookies) sur le site ne respecte pas la nouvelle réglementation de septembre 2020
+
+.Bandeau actuel des témoins de connexion (cookies) de la plateforme
+image::Cookies.png[Bandeau des cookies, 800, align="center"]
+
+La famille Lefranc désire s'informer sur les services proposés par la société Easy2Drive et consulte l'espace public de la plateforme.
+
+*Question A.2.2*
+Lire le document A3 en annexe pour pouvoir répondre.
+
+Indiquer, parmi les données qui seront collectées dans le cadre du récit utilisateur n°1, celle(s) à caractère personnel en justifiant votre réponse.
+
+=== Mission A3 – Vérification de la sécurité du mot de passe
+
+L'audit a révélé des failles dans la gestion actuelle des mots de passe.
+
+*Question A.3.1*
+
+Pour la partie a, vous pouvez consulter l'annexe A4.
+
+a) Expliquer en quoi la communication et l’utilisation du mot de passe initial ne sont pas satisfaisantes d'un point de vue sécurité.
+
+b) Proposer une meilleure solution pour communiquer le mot de passe initial.
+
+*Question A.3.2*
+
+La fonction `verifPassword` actuelle est la suivante (fichier `verifPassword.php`) :
+
+[source,php]
+----
+<?php
+function verifPassword($mdp) {
+    $points_total = 6;
+    $longueur = strlen($mdp);
+    $points_long = 0;
+    $points_comp = 0;
+
+    if ($longueur >= 8) { $points_long = 1; }
+
+    if(preg_match("/[a-z]/", $mdp)) { $points_comp = $points_comp + 1; }
+    if(preg_match("/[A-Z]/", $mdp)) { $points_comp = $points_comp + 2; }
+    if(preg_match("/[0-9]/", $mdp)) { $points_comp = $points_comp + 3; }
+
+    $resultat = $points_long * $points_comp;
+    return ($points_total == $resultat);
+}
+?>
+----
+
+
+
+a) Donner la politique de mot de passe actuellement utilisée en termes de longueur et de complexité en examinant le code de la fonction `verifPassword`.
+
+b) Modifier la fonction `verifPassword` afin que les recommandations de la CNIL soient toutes respectées (validation si points >= 10).
+
+CF document A5 pour les recommandations de la CNIL et A6 en annexe.
+
+c) Modifier et compléter la fonction de tests unitaire `testVerifPassword` ci-dessous pour valider cette modification.
+
+CF documents A7 en annexe.
+
+[source,php]
+----
+public function testVerifPassword() {
+    $this->assertSame(false, verifPassword("Qam3"));
+    $this->assertSame(false, verifPassword("qamQdVDbdAbc"));
+    // ... complétez ici
+}
+----
+
+Clémence Auroux décide qu'un élève doit renouveler obligatoirement son mot de passe au bout de 3 mois, soit 90 jours.
+
+Elle vous charge de mettre en place ce nouveau besoin au niveau de la base de données afin de vérifier, à chaque connexion d’un élève, l’ancienneté de son mot de passe.
+
+Le cahier des charges technique qu’elle vous a fourni indique qu’il faut ajouter dans la table Utilisateur un champ obligatoire dateMajMDP initialisé lors de la création d’un compte. Il faudra également écrire une fonction MySQL renouvelleMDP qui prendra comme paramètre d’entrée l’identifiant d’un élève et retournera vrai si cet élève n’a pas changé son mot de passe depuis plus
+de 3 mois ou 90 jours.
+
+*Question A.3.3*
+
+a) Écrire la requête SQL qui permet d’ajouter le champ `dateMajMDP` dans la table `Utilisateur` (initialisé à la date courante).
+
+b) Écrire la fonction stockée MySQL `renouvelleMDP` qui prend en paramètre l’identifiant d’un élève et retourne `VRAI` si cet élève n’a pas changé son mot de passe depuis plus de 90 jours.
+
+
+=== Mission A3 (Suite) - Exécution des Tests Unitaires
+
+Pour valider la modification de la politique de mot de passe (Question A.3.2), vous devez exécuter les tests unitaires. Nous utiliserons l'environnement **Laragon** qui intègre déjà les outils nécessaires (Composer et PHPUnit).
+
+==== Procédure recommandée (Terminal Laragon)
+
+Cette méthode est la plus fiable car elle utilise les variables d'environnement pré-configurées de Laragon.
+
+. **Ouvrir le Terminal** :
+* Lancez l'interface de Laragon.
+* Cliquez sur le bouton **Terminal** (situé en bas de la fenêtre).
+
+. **Se placer dans le projet** :
+* Par défaut, le terminal s'ouvre souvent dans le dossier racine de Laragon.
+* Naviguez vers le dossier de votre TP :
++
+[source,console]
+----
+cd www\TP_Easy2Drive
+----
+
+. **Installer PHPUnit (À faire une seule fois)** :
+* Avant de lancer les tests pour la première fois, vous devez télécharger les bibliothèques de test grâce à Composer. Tapez la commande :
++
+[source,console]
+----
+composer install
+----
+* _Le dossier `vendor` va apparaître dans votre projet._
+
+. **Lancer le test de sécurité** :
+* Exécutez la commande suivante pour lancer le script de test `SecurityTest.php`.
+* _Attention : Sous Windows, utilisez des antislashs `\`._
++
+[source,console]
+----
+vendor\bin\phpunit tests\SecurityTest.php
+----
+
+. **Interpréter le résultat** :
+* **OK (..)** : Le test est passé (la fonction a renvoyé ce qui était attendu).
+* **FAILURES!** : Le test a échoué. PHPUnit vous indiquera la ligne en erreur et la différence entre la valeur attendue (Expected) et la valeur obtenue (Actual).
+
+== Dossier B – Prise en compte des conclusions de l’audit de sécurité
+
+L’audit externe a révélé un certain nombre de scénarios de risques concernant la base de données. Clémence Auroux vous demande de prendre en charge les deux scénarios considérés comme les plus prioritaires : « attribution abusive de la Garantie Réussite » et « outil de traçage des événements inadaptés ».
+
+=== Mission B1 - Attribution de la Garantie Réussite
+
+Le premier scénario de risque est : « Le responsable d’une auto-école fait une fausse déclaration d’échec à l’examen du Code afin qu’un élève bénéficie de la Garantie Réussite ».
+
+*Question B.1.1*
+Identifier la principale conséquence pour Easy2Drive lorsqu’une auto-école fait une déclaration abusive d’échec d’un élève à l’ETG.
+
+Un déclencheur `check_garantie_reussite` est utilisé pour contrôler l'attribution. Voici son code actuel :
+
+[source,sql]
+----
+DELIMITER //
+CREATE TRIGGER check_garantie_reussite
+BEFORE UPDATE ON Eleve
+FOR EACH ROW
+BEGIN
+    DECLARE v_nbSerie INT;
+    DECLARE v_scoreMoyen DOUBLE;
+
+    IF OLD.echecEtg = TRUE AND NEW.echecEtg = TRUE THEN
+         SIGNAL SQLSTATE '10001' SET MESSAGE_TEXT = 'Garantie réussite : deuxième échec';
+    END IF;
+
+    IF DATE_ADD(NEW.dateEtg, INTERVAL 6 MONTH) >= NOW() THEN
+         SIGNAL SQLSTATE '10002' SET MESSAGE_TEXT = 'Garantie réussite : échec trop ancien';
+    END IF;
+
+    SELECT COUNT(*) INTO v_nbSerie FROM Evaluer WHERE idEleve = NEW.idUtilisateur;
+    IF v_nbSerie < 25 THEN
+         SIGNAL SQLSTATE '10003' SET MESSAGE_TEXT = 'Garantie réussite : nombre de séries insuffisant';
+    END IF;
+
+    SELECT AVG(examenScore) INTO v_scoreMoyen
+    FROM (SELECT examenScore FROM Passer WHERE idEleve = NEW.idUtilisateur ORDER BY examenScore DESC LIMIT 4) AS MeilleureNotes;
+
+    IF v_scoreMoyen < 34 THEN
+        SIGNAL SQLSTATE '10005' SET MESSAGE_TEXT = 'Garantie réussite : score examens blancs insuffisant';
+    END IF;
+    -- Garantie Réussite attribuée (logique implicite si pas d'erreur)
+END //
+DELIMITER ;
+----
+
+*Question B.1.2*
+
+a) Analyser le corps du déclencheur et repérer les conditions qui ne sont pas ou mal implémentées par rapport au Document B1 (Conditions d'attribution).
+
+b) Écrire le code source corrigé du déclencheur (uniquement les parties à modifier ou à ajouter). _Note : Vous pouvez tester ce trigger en essayant de mettre à jour un élève dans votre base de données._
+
+=== Mission B2 – Traçage des événements sur les données personnelles
+L’audit a mis en lumière que Clémence Auroux, en tant que déléguée à la protection des données (DPD), ne disposait pas d’un outil efficace, conforme aux recommandations de la CNIL, pour répondre précisément à des questions d’utilisateurs sur l’usage de leurs données personnelles ou pour détecter d’éventuels comportements ou accès inhabituels.
+
+Elle a travaillé sur une maquette de l’écran principal de la future application « Logs RGPD » et, lors d’un entretien, elle vous charge de travailler à l’élaboration d’une nouvelle base de données BD_RGPD_LOGS qui sera interrogée en lecture seule par cette application. Cette base de données sera alimentée en écriture par l’application Easy2Drive à chaque événement sur les
+données personnelles.
+
+Par exemple :
+
+* Samira Ghalam poste un nouveau message depuis l’application Easy2Drive. Le message
+est enregistré dans la base BD_EASY. L’action de création de l’enregistrement n°485685
+dans la table Message par cette utilisatrice est journalisée dans la base BD_RGPD_LOGS.
+
+* Fabien Leroux consulte les fiches de ses élèves de la matinée depuis l’application
+Easy2Drive. L’action de consultation des enregistrements n°2348 et n°1685 de la table
+Eleve par cet utilisateur est journalisée dans la base BD_RGPD_LOGS.
+
+*Question B.2.1*
+Compléter l’ébauche de schéma de la base `BD_RGPD_LOGS` pour répondre au besoin (voir Document B4 et B5). Vous pouvez utiliser un diagramme de classes ou un schéma entité-association.
+
+*Question B.2.2*
+Rédiger la requête permettant de créer, dans MySQL, un utilisateur (nommé `APPLI_RGPD_LOGS`) qui permettra à l’application Easy2Drive de se connecter à la base `BD_RGPD_LOGS`.
+
+*Question B.2.3*
+Rédiger la requête permettant d’attribuer, à cet utilisateur, uniquement la permission d’ajouter des données dans `BD_RGPD_LOGS`.
+
+*Question B.2.4*
+
+a) Proposer une durée de conservation des événements sur les données personnelles conforme aux recommandations de la CNIL.
+
+b) Indiquer dans quel document exigé par le RGPD cette durée devra être consignée.
+
+c) Proposer une solution technique (sans la réaliser) pour purger automatiquement les données de la base de données lorsque le délai de conservation est dépassé.
+
+== Dossier C – Mise en œuvre de contre-mesures dans la gestion des avis
+
+Après l’obtention du permis, chaque élève est invité à laisser un avis général sur sa formation via un formulaire disponible dans l’espace d’évaluation de son auto-école, après s’être authentifié.
+
+Cet avis est modéré a posteriori. Cette modération a pour but de s’assurer de la conformité du contenu collecté au droit français pour décider de publier ou non ce contenu.
+
+L'analyse de risque effectuée pendant l'audit externe a mis en évidence des scénarios de risques (abuser stories) et des mesures à prévoir. Clémence Auroux vous charge de travailler sur le développement de ces contre-mesures.
+
+=== Mission C1 – Saisie d'un avis par un élève
+
+[.underline]#Scénario de risque# : En tant qu'élève, je peux réécrire mon avis autant de fois que je le veux jusqu'à ce qu'un modérateur le publie.
+
+[.underline]#Mesures à prévoir# : Lorsqu’un élève a écrit un avis, il n’a plus accès au formulaire tant que l’avis n’a pas été modéré. Si le contenu de l’avis n’est pas conforme, le modérateur le rejette. L’élève peut alors en écrire un nouveau à partir du formulaire. Si cet avis n’est toujours pas conforme au bout de la troisième réécriture, il recevra un courriel lui indiquant le motif de rejet et n'aura plus la possibilité d'accéder au formulaire. Lorsqu’un avis est conforme, il est publié par un modérateur et sera alors automatiquement affiché sur le site de marché (marketplace).
+
+Voici les classes PHP initiales (à placer dans vos fichiers pour tester) :
+
+*Fichier `Eleve.php`*
+[source,php]
+----
+class Eleve extends Utilisateur {
+    private $lesAvis = []; // Array d'objets Avis
+
+    public function getLesAvis(): array { return $this->lesAvis; }
+
+    // Simule la récupération du dernier element
+    public function getDernierAvis() { return end($this->lesAvis); }
+
+    public function getNbMaxAvisAtteint(): bool {
+        /* À compléter pour la Question C1.1 */
+        return false; // Bouchon
+    }
+
+    public function addUnAvis($unAvis) {
+        $this->lesAvis[] = $unAvis;
+    }
+}
+----
+
+*Question C1.1*
+Écrire le code de la méthode `getNbMaxAvisAtteint` de la classe `Eleve`.
+
+*Question C1.2*
+Compléter le code de la méthode `monAvis` du contrôleur `AvisEleveController` (ci-dessous) afin que le formulaire ne soit affiché que si l'élève est autorisé à saisir un avis.
+
+[source,php]
+----
+class AvisEleveController {
+    public function monAvis($PdoEasy2Drive, $security) {
+        $user = $security->getUser(); // Retourne un objet Eleve
+
+        if ( /* À compléter pour Question C1.2 */ ) {
+            // Redirection vers l'accueil
+            return "Redirection Home";
+        } else {
+            // Affichage du formulaire
+            if (isset($_POST['btnSubmit'])) {
+                // ... logique d'enregistrement (voir sujet)
+            }
+            return "Affichage Formulaire";
+        }
+    }
+}
+----
+
+L’audit de sécurité a mis en évidence que le champ texte du contenu de l’avis dans le formulaire était vulnérable aux injections SQL.
+
+.Injection SQL
+image::BugInjection1.png[Injection SQL, 800, align="center"]
+
+
+Clémence Auroux vous demande de tester l’injection suivante depuis le compte de l’élève 12 :
+
+`Quelle incompétence!',now(),true,true,5),('A fuir absolument',now(),true,true,5),
+('Accueil froid, moniteurs désagréables',now(),true,true,5), ('Aucun point
+positif',now(),true,true,5), ('Choisissez une autre auto-école',now(),true,true,5) ,
+('formation OK --`
+
+*Question C1.3*
+
+a) Indiquer le résultat obtenu dans la base de données après la réussite de cette injection.
+
+b) Expliquer en quoi cette injection contourne les mesures précédemment mises en place.
+
+c) Proposer une solution pour corriger la vulnérabilité détectée (sans la réaliser).
+
+=== Mission C2 – La modération des avis
+
+Une application Web composée d'un tableau de bord est utilisée par les modérateurs. Ce tableau de bord présente les derniers avis émis par les élèves qui n'ont pas encore été modérés.
+
+.Modération des avis
+image::ModerationAvis.png[Modération des avis, 800, align="center"]
+
+[.underline]#Scénario de risque# : En tant qu'auto-école, je peux créer un nouvel élève qui n'existe pas réellement et utiliser son compte pour émettre de faux avis positifs.
+
+[.underline]#Mesures à prévoir# : Les modérateurs doivent pouvoir détecter les avis émis par un élève qui n'existe pas réellement. Pour cela, le tableau de bord des modérateurs doit présenter des critères qui leur permettent de déceler un éventuel faux élève et de procéder dans ce cas à certaines vérifications :
+
+* la présence d'un doublon au niveau de l'adresse électronique : dans ce cas, les modérateurs pourront consulter la fiche d'identité des élèves afin de procéder à certaines vérifications (personne unique qui s'est inscrite dans deux auto-écoles différentes pour deux permis différents, adresse électronique des parents donnée pour deux enfants, etc.) ;
+* l'absence de numéro NEPH : dans ce cas, les modérateurs pourront vérifier s'il s'agit d'un simple oubli de saisie ou non.
+
+NOTE: NEPH : numéro d’enregistrement à la préfecture
+
+*Question C2.1*
+Écrire le code de la méthode `getDoublonMail($unEmail)` de la classe `PdoEasy2Drive`. Cette méthode doit renvoyer `true` si l'email existe plus d'une fois dans la table des élèves.
+
+[source,php]
+----
+class PdoEasy2Drive {
+    private static $monPdo;
+
+    // ... connexion PDO supposée active ...
+
+    public function getDoublonMail($unEmail): bool {
+        /* À compléter pour Question C2.1 */
+    }
+}
+----
+
+*Question C2.2*
+Compléter le code de la méthode `listeAvis` du contrôleur `AvisModerateurController` (ci-dessous) afin de transmettre à la vue la variable `$doublonMail`.
+
+[source,php]
+----
+class AvisModerateurController {
+    public function listeAvis($PdoEasy2Drive) {
+        $lesEleves = $PdoEasy2Drive->getLesElevesNonModeres();
+        $tabDernierAvisParEleve = [];
+
+        foreach($lesEleves as $unEleve) {
+            $pasDeNeph = ($unEleve->getNeph() == null);
+
+            // À compléter pour Question C2.2 : calcul de $doublonMail
+
+            $tabDernierAvisParEleve[] = [
+                'leEleve' => $unEleve->getIdentite(),
+                'avis' => $unEleve->getDernierAvis(),
+                'nbRefus' => $unEleve->getNbAvisRefuse(),
+                'pasDeNeph' => $pasDeNeph
+                // Ajouter doublonMail ici
+            ];
+        }
+        return render('avis/tbbModerateur.html.twig', ['lesAvisAModerer' => $tabDernierAvisParEleve]);
+    }
+}
+----
+
+== Ressources Numériques
+
+Pour réaliser ce TP, les ressources suivantes sont mises à votre disposition :
+
+. **Base de données** : Exécutez le script SQL fourni pour initialiser `BD_EASY`.
+. **Code source PHP** : Le dossier `src/` contient les squelettes des classes (`Eleve.php`, `PdoEasy2Drive.php`, etc.) nécessaires aux Dossiers A et C.
+. **Modélisation** : Pour la question B.2.1, vous pouvez utiliser le code PlantUML suivant comme base de départ :
+
+[source,plantuml]
+----
+@startuml
+class "Auto-Ecole" {
+  + id
+  + raisonSociale
+  + codePostal
+  + ville
+}
+class Utilisateur {
+  + id
+  + nom
+  + prénom
+}
+class Rôle {
+  + id
+  + nom
+}
+"Auto-Ecole" "0..1" -- "1..*" Utilisateur
+Utilisateur "1..*" -- "1" Rôle : Avoir
+
+' NOTE POUR L'ETUDIANT :
+' Ajoutez ci-dessous la classe Log (ou Trace) et ses relations
+' pour répondre à la question B.2.1
+
+@enduml
+
+----
+
+== Annexes - documents communs
+=== Modèle relationnel
+
+Représentations partielles des traitements de l’application et données de BD_EASY
+Remarques : Les parties « test » et « examen blanc » ont été simplifiées, la gestion des messages
+n’apparait pas.
+
+NEPH : numéro d’enregistrement préfectural harmonisé (nécessaire pour passer le permis de conduire)
+
+ETG : épreuve théorique générale du permis de conduire
+
+_**Schéma relationnel
+**_
+
+*Auto-Ecole* (id, raisonSociale, rue, codePostal, ville)
+Clé primaire : id
+
+*Utilisateur* (id, login, passwordHash, nom, prenom, email, idAutoEcole)
+Clé primaire : id
+Cle étrangère : idAutoEcole en référence à id de AutoEcole
+
+*Eleve* (idUtilisateur, dateNaissance, rue, codePostal, ville, dateInscription, NEPH, dateETG,
+echecETG, garantieReussite)
+Clé primaire : idUtilisateur
+Clé étrangère : idUtilisateur en référence à id de Utilisateur
+
+*Moderateur* (idUtilisateur)
+Clé primaire : idUtilisateur
+Clé étrangère : idUtilisateur en référence à id de Utilisateur
+
+*Directeur* (idUtilisateur)
+Clé primaire : idUtilisateur
+Clé étrangère : idUtilisateur en référence à id de Utilisateur
+
+*Formateur* (idUtilisateur, numeroAutorisation)
+Clé primaire : idUtilisateur
+Clé étrangère : idUtilisateur en référence à id de Utilisateur
+
+*Avis* (id, contenu, dateDepot, publie, modere, idEleve, idModerateur)
+Clé primaire : id
+Clé étrangère : idEleve en référence à idUtilisateur de Eleve
+Clé étrangère : idModerateur en référence à idUtilisateur de Moderateur
+
+*SerieTest* (id, theme)
+Clé primaire : id
+
+*ExamenBlanc* (id, nom)
+Clé primaire : id
+
+*Evaluer* (idEleve, idSerieTest, dateHeure, evaluerScore)
+Clé primaire : idEleve, idSerieTest, dateHeure
+Clés étrangères : idEleve en référence à idUtilisateur de Eleve
+idSerieTest en référence à id de SerieTest
+
+*Passer* (idEleve, idExamenBlanc, dateHeure, examenScore)
+Clé primaire : idEleve, idExamenBlanc, dateHeure
+Clés étrangères : idEleve en référence à idUtilisateur de Eleve
+idExamenBlanc en référence à id de ExamenBlanc
+
+=== Diagramme de classe
+
+Diagramme de classes
+Pour simplifier le schéma, toutes les méthodes ne sont pas présentées sur ce diagramme de
+classes.
+
+.Diagramme de classe
+image::diagClasse.png[Classe Auto Ecole, 800, align="center"]
+
+=== Document commun 2 : extraits de la documentation de MySQL
+
+==== Fonctions de date
+
+* `CURRENT_DATE()`
++
+Cette fonction retourne la date courante du système sous le format « année-mois-jour ».
++
+[source,sql]
+----
+CURRENT_DATE(); -- retourne : 2021-09-10 si nous sommes le 10 septembre 2021
+----
+
+* `DATE_ADD(date, INTERVAL value addunit)`
++
+[source,sql]
+----
+DATE_ADD('2021-09-15', INTERVAL 10 DAY);  -- ajoute 10 jours et retourne 2021-09-25
+DATE_ADD('2021-09-15', INTERVAL 1 MONTH); -- ajoute 1 mois et retourne 2021-10-15
+----
+
+==== Exemple d’une fonction stockée
+
+La fonction ci-dessous retourne `VRAI` si l’élève dont le numéro est passé en paramètre a plus de 15 ans et peut donc s’inscrire à l’auto-école.
+
+[source,sql]
+----
+CREATE FUNCTION verifieAge(num INT)
+RETURNS Boolean
+BEGIN
+   DECLARE v_dn DATE;
+   DECLARE v_retour BOOLEAN DEFAULT true;
+
+   SELECT dateNaissance INTO v_dn FROM Eleve WHERE idUtilisateur=num;
+
+   IF (DATE_ADD(v_dn, INTERVAL 15 YEAR) > CURRENT_DATE()) THEN
+      SET v_retour = false;
+   END IF;
+
+   RETURN v_retour;
+END
+----
+
+==== Administration de la base de données
+
+.Création d’un utilisateur
+[source,sql]
+----
+CREATE USER 'jeffrey'@'localhost' IDENTIFIED BY 'password';
+-- Crée un utilisateur ‘jeffrey’ qui se connecte avec le mot de passe ‘password’ depuis la machine locale.
+----
+
+.Attribution de droits à un utilisateur
+[source,sql]
+----
+GRANT ALL ON base.table TO 'jeffrey'@'localhost';
+-- Donne à l’utilisateur ‘jeffrey’ tous les droits sur la table « table » de la base « base ».
+----
+
+.Modification de la définition d’une table
+[source,sql]
+----
+ALTER TABLE base.table ADD nombre INT NOT NULL DEFAULT 0;
+-- Ajoute un champ nommé « nombre » de type entier à la table « table » dont la valeur par défaut est 0.
+----
+
+=== Document A3 : Extrait de la politique de confidentialité
+
+==== Utilisation du site internet à des fins d’information
+
+Lorsque vous consultez notre site internet à des fins d’information, c’est-à-dire sans souscrire l’un de nos services énumérés, nous sommes susceptibles de collecter automatiquement des informations supplémentaires telles que :
+
+* votre adresse IP ;
+* votre type d'appareil ;
+* la teneur de vos requêtes ;
+* des informations concernant la version de votre navigateur ;
+* la résolution de votre écran ;
+* des informations concernant votre système d'exploitation, notamment les paramètres de langue.
+
+Nous n’utilisons ces informations que pour vous fournir un service efficace, par exemple adapter notre site aux caractéristiques de votre appareil ou pour vous permettre de vous connecter.
+
+Les données à caractère personnel collectées automatiquement sont conservées pendant 12 mois avant d’être effacées.
+
+==== Souscription à nos services
+
+Notre site internet propose pour les professionnels un accès à un espace de gestion (back-office) et pour les particuliers un accès individuel à un espace de formation en ligne (e-learning), un espace de consultation/réservation de rendez-vous, un espace d’évaluation de votre auto-école.
+
+Afin d’utiliser ces services, vous devez posséder un compte. Dans le cadre de la création de ce compte puis de son utilisation, nous traitons :
+
+* les informations qui sont fournies lors de l’inscription : nom, prénom, mél (mail), date de naissance, numéro de téléphone, lieu de naissance, adresse postale, genre, photo, profession, niveau scolaire, NEPH, représentant légal ;
+* les informations d’accès au compte (identifiant et mot de passe) ;
+* les communications envoyées par vos soins (par courrier électronique ou via la messagerie intégrée ou formulaire de contact intégré au site).
+
+L’auto-école se chargera de demander à la préfecture le NEPH (numéro d’enregistrement préfectoral harmonisé) qui sera nécessaire pour passer l'examen du code de la route, puis le permis de conduire. Ce numéro s’obtient en ligne sur le site de l’ANTS (agence nationale des titres sécurisés) https://permisdeconduire.ants.gouv.fr/
+
+=== Document A4 : Courriel de confirmation d'inscription
+
+.Contenu du courriel
+****
+Bonjour Mathieu Lefranc,
+
+Votre auto-école **AutoSuper** vient de vous inscrire sur la plateforme Easy2Drive.fr. Depuis cette plateforme, vous pourrez, au fur et à mesure de l'avancée de votre formation, donner votre avis sur votre auto-école. Vous l'aiderez ainsi à améliorer la qualité de son enseignement.
+
+Pour vous connecter, cliquez sur : https://eleve.easy2drive.fr
+
+Puis renseignez vos identifiants : +
+Votre identifiant : **MATHIEU.LEFRANC** +
+Votre mot de passe : **qamQdVD3**
+
+Merci de votre participation !
+
+Cordialement, +
+Easy2Drive
+****
+
+=== Annexe A5 : Documents de la CNIL
+
+==== Document CNIL 1 : Recommandations de la CNIL pour « L'authentification par mot de passe : les mesures de sécurité élémentaires »
+
+Le mot de passe doit avoir une longueur minimum de **12 caractères** et doit satisfaire aux 4 critères suivants pondérés en nombre de points :
+
+* comporter au moins une minuscule (**1 point**) ;
+* comporter au moins une majuscule (**2 points**) ;
+* comporter au moins un chiffre (**3 points**) ;
+* comporter au moins un caractère spécial (**4 points**).
+
+==== Document CNIL 2 : Réglementation concernant les témoins de connexion (cookies)
+
+**Délibération du 17 septembre 2020** : L'utilisateur doit être clairement informé des objectifs des cookies. Le consentement implicite n’est plus accepté et le choix doit être affiché clairement (accepter, refuser ou gérer les cookies).
+
+A compter du 1er Avril 2021, les entreprises seront sanctionnées par une amende.
+
+==== Document CNIL 3 : Sécurité - Tracer les accès et gérer les incidents
+
+Tracer les accès et prévoir des procédures pour gérer les incidents afin de pouvoir réagir en cas de violation de données (atteinte à la confidentialité, l’intégrité ou la disponibilité).
+
+Afin de pouvoir identifier un accès frauduleux ou une utilisation abusive de données personnelles, ou de déterminer l’origine d’un incident, il convient d’enregistrer certaines des actions effectuées sur les systèmes informatiques. Pour ce faire, un dispositif de gestion des traces et des incidents doit être mis en place. Celui-ci doit enregistrer les évènements pertinents et garantir que ces enregistrements ne peuvent être altérés. Dans tous les cas, il ne faut pas conserver ces éléments pendant une durée excessive.
+
+**Les précautions élémentaires**
+
+* Prévoir un système de journalisation (c’est-à-dire un enregistrement dans des « fichiers journaux » ou « logs ») des activités des utilisateurs, des anomalies et des événements liés à la sécurité.
+** Ces journaux doivent conserver les évènements sur une période glissante ne pouvant excéder **six mois** (sauf obligation légale, ou risque particulièrement important).
+** La journalisation doit concerner, au minimum, les accès des utilisateurs en incluant leur identifiant, la date et l’heure de leur connexion, et la date et l’heure de leur déconnexion.
+** Dans certains cas, il peut être nécessaire de conserver également le détail des actions effectuées par l’utilisateur, les types de données consultées et la référence de l’enregistrement concerné.
+* Informer les utilisateurs de la mise en place d’un tel système, après information et consultation des représentants du personnel.
+* Protéger les équipements de journalisation et les informations journalisées contre les accès non autorisés, notamment en les rendant inaccessibles aux personnes dont l’activité est journalisée.
+* Établir des procédures détaillant la surveillance de l’utilisation du traitement et examiner périodiquement les journaux d’événements pour y détecter d’éventuelles anomalies.
+* Assurer que les gestionnaires du dispositif de gestion des traces notifient, dans les plus brefs délais, toute anomalie ou tout incident de sécurité au responsable de traitement.
+* Notifier toute violation de données à caractère personnel à la CNIL et, sauf exception prévue par le RGPD, aux personnes concernées pour qu’elles puissent en limiter les conséquences.
+
+[IMPORTANT]
+.Ce qu’il ne faut pas faire
+====
+Utiliser les informations issues des dispositifs de journalisation à d’autres fins que celles de garantir le bon usage du système informatique (par exemple, utiliser les traces pour compter les heures travaillées est un détournement de finalité, puni par la Loi).
+====
+
+==== Document A6 : Documentation de la fonction preg_match
+
+La fonction PHP `preg_match($modele, $chaine): boolean` permet de rechercher un modèle bien précis au sein d’une chaîne de caractères.
+
+Exemples de modèle recherché noté entre les délimiteurs `/…/` :
+
+`[abc]`:: un simple caractère : a, b ou c
+`[a-z]`:: un caractère appartenant à l’ensemble a-z
+`[A-Z]`:: un caractère appartenant à l’ensemble A-Z
+`[0-9]`:: un chiffre appartenant à l’ensemble 0-9
+`\W`:: n’importe quel caractère spécial
+
+==== Document A7 : Fonction de tests unitaires testVerifPassword
+
+[source,php]
+----
+public function testVerifPassword()
+{
+    $this->assertSame(false, verifPassword("Qam3"));
+    $this->assertSame(false, verifPassword("qamQdVDbdAbc"));
+    $this->assertSame(false, verifPassword("qamqdvdbabc3"));
+    $this->assertSame(false, verifPassword("QAMQDVDBABC3"));
+    $this->assertSame(true, verifPassword("qamQdVD3"));
+}
+----
+== Document B3 : Entretien avec Mme Clémence Auroux, DPD de l’entreprise Easy2Drive
+
+Vous::
+Quelles sont précisément les missions du DPD ?
+
+Clémence Auroux (C.A.)::
+Je suis chargée, au sein de l’entreprise Easy2Drive, d’informer et de conseiller le responsable du traitement ainsi que les employés qui procèdent au traitement sur les obligations qui leur incombent, de contrôler le respect du règlement européen sur la protection des données (RGPD) pour l’ensemble des traitements que nous mettons en œuvre et de coopérer avec l'autorité de contrôle.
+
+Vous::
+Vous souhaitez la mise en place d’un traçage des événements sur les données personnelles. Pourquoi ?
+
+C.A.::
+Afin de pouvoir vérifier concrètement l’utilisation des données personnelles mais surtout de pouvoir mieux répondre aux demandes des utilisateurs. En effet, au titre de l’alinéa 4 de l’article 38 du RGPD, « les personnes concernées peuvent prendre contact avec le délégué à la protection des données au sujet de toutes les questions relatives au traitement de leurs données à caractère personnel et à l'exercice des droits que leur confère le présent règlement. ». En cas d’usage abusif (vol ou suppression par exemple) de ces données, nous ne disposons pas des informations nécessaires pour répondre précisément.
+
+Vous::
+D’accord. Pouvez-vous préciser de quelles informations vous avez besoin exactement ?
+
+C.A.::
+Je souhaiterais disposer d’un outil, accessible en lecture et par moi seule, me permettant de répondre, pour une auto-école donnée, à des questions comme :
++
+* Quel(s) utilisateur(s) (nom, prénom, rôle) a(ont) consulté l’enregistrement d’ID 1025 dans la table « Formateur » ?
+* Quel utilisateur a modifié l’enregistrement d’ID 578 dans la table « Eleve » le 15/01/2022 ?
+* Combien de messages (table « Message ») ont été envoyés par l’utilisateur d’ID 928 le 25/12/2021 ?
+
+Vous::
+Si je résume, on doit pouvoir lister pour chaque table de la base de données, contenant des données personnelles, quel utilisateur, sous quel rôle (directeur, formateur, élève, modérateur) a réalisé quelle action (consultation, insertion, modification, suppression) et quand ?
+
+C.A.::
+Bravo bel esprit de synthèse, c’est tout à fait ça ! J’ajoute que vous n’êtes pas sans savoir qu’il y a une réglementation concernant la durée et la conservation de ces journaux (log) que nous devons bien sûr respecter !
+
+== B4 - Logs RGPD
+.Maquette d’écran de la future application de traçage « Logs RGPD »
+image::LogsRGPD.png[Logs RGPD, 800, align="center"]
+
+== B5 - BDD RGPD Logs à compléter
+.Schémas de la base de données BD_RGPD_LOGS à compléter
+image::B5-BDD.png[BDD, 800, align="center"]
